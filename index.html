@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Le mie finanze</title>
+  <meta name="theme-color" content="#0f766e">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Finanze">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="hero">
+    <div class="hero-top">
+      <select id="acc-filter" aria-label="Conto visualizzato" class="acc-filter"></select>
+      <div class="hero-bal"><span class="small">Saldo</span><b id="hero-balance">0,00 €</b></div>
+    </div>
+    <div class="hero-tabs" id="hero-tabs" role="tablist" aria-label="Tipo">
+      <button role="tab" data-mode="out" class="active" aria-selected="true">Spese</button>
+      <button role="tab" data-mode="in" aria-selected="false">Entrate</button>
+    </div>
+  </header>
+
+  <main>
+    <!-- HOME -->
+    <section id="tab-home" class="tab active" aria-labelledby="nav-home">
+      <div class="card donut-card">
+        <div class="periods" role="tablist" aria-label="Periodo">
+          <button data-p="day">Giorno</button><button data-p="week">Settimana</button>
+          <button data-p="month" class="active">Mese</button><button data-p="year">Anno</button>
+        </div>
+        <div class="period-nav">
+          <button class="icon-btn" id="p-prev" aria-label="Periodo precedente"></button>
+          <span id="p-label"></span>
+          <button class="icon-btn" id="p-next" aria-label="Periodo successivo"></button>
+        </div>
+        <div class="donut-wrap">
+          <svg id="donut" viewBox="0 0 200 200" role="img" aria-label="Ripartizione per categoria"></svg>
+          <div class="donut-center"><span id="d-total"></span><span id="d-sub" class="small muted"></span></div>
+        </div>
+        <div class="mini-kpi" id="home-kpi"></div>
+      </div>
+      <ul id="cat-sum" class="cat-sum"></ul>
+      <p id="home-empty" class="empty" hidden>Nessun movimento in questo periodo.<br>Tocca <b>+</b> per aggiungerne uno.</p>
+      <div class="card"><h2>Ultimi 12 mesi</h2><div id="sum-trend" class="trend"></div>
+        <p class="legend small"><span class="dot in"></span>Entrate <span class="dot out"></span>Spese</p></div>
+    </section>
+
+    <!-- MOVIMENTI -->
+    <section id="tab-list" class="tab" aria-labelledby="nav-list">
+      <div id="acc-cards" class="acc-cards"></div>
+      <div class="toolbar">
+        <input type="month" id="list-month" aria-label="Mese">
+        <select id="list-cat" aria-label="Filtra per categoria"><option value="">Tutte le categorie</option></select>
+        <input type="search" id="list-q" placeholder="Cerca…" aria-label="Cerca">
+      </div>
+      <div id="list-totals" class="totals"></div>
+      <ul id="tx-list" class="tx-list"></ul>
+      <p id="list-empty" class="empty" hidden>Nessun movimento. Tocca + o importa un estratto conto.</p>
+    </section>
+
+    <!-- NUOVO / MODIFICA -->
+    <section id="tab-add" class="tab" aria-labelledby="form-title">
+      <form id="tx-form" class="form" autocomplete="off">
+        <h2 id="form-title" class="sr-only">Nuovo movimento</h2>
+        <input type="hidden" id="f-id"><input type="hidden" id="f-cat"><input type="hidden" id="f-acc"><input type="hidden" id="f-acc2">
+        <div class="add-head">
+          <div class="seg seg-light" role="radiogroup" aria-label="Tipo">
+            <label><input type="radio" name="kind" value="out" checked> Spesa</label>
+            <label><input type="radio" name="kind" value="in"> Entrata</label>
+            <label><input type="radio" name="kind" value="transfer"> Trasferimento</label>
+          </div>
+          <label class="amount-field"><span class="sr-only">Importo</span>
+            <input id="f-amount" inputmode="decimal" required placeholder="0,00" aria-label="Importo in euro"><span>€</span></label>
+        </div>
+
+        <div class="card" data-kind="inout">
+          <h3>Categoria</h3>
+          <div id="f-cat-grid" class="icon-grid"></div>
+        </div>
+        <div class="card">
+          <h3 id="f-acc-lbl">Conto</h3>
+          <div id="f-acc-chips" class="chips"></div>
+          <div data-kind="transfer" hidden><h3>Verso il conto</h3><div id="f-acc2-chips" class="chips"></div></div>
+        </div>
+        <div class="card">
+          <h3>Data</h3>
+          <div class="chips" id="f-date-chips">
+            <button type="button" class="chip" data-d="0">Oggi</button>
+            <button type="button" class="chip" data-d="-1">Ieri</button>
+            <label class="chip chip-date"><input type="date" id="f-date" required aria-label="Data"></label>
+          </div>
+          <label>Descrizione <input id="f-desc" list="desc-suggest" placeholder="es. Spesa al supermercato"></label>
+          <datalist id="desc-suggest"></datalist>
+          <label>Note <input id="f-note"></label>
+          <p id="f-info" class="small muted" hidden></p>
+        </div>
+        <div class="row form-actions">
+          <button type="submit" class="cta" id="f-save">Aggiungi</button>
+        </div>
+        <div class="row form-actions">
+          <button type="button" id="f-cancel" class="ghost" hidden>Annulla</button>
+          <button type="button" id="f-delete" class="danger" hidden>Elimina</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- IMPORTA -->
+    <section id="tab-imp" class="tab" aria-labelledby="nav-imp">
+      <div class="card">
+        <h2>Importa estratto conto</h2>
+        <p class="muted small">CSV o Excel (.xlsx) di qualsiasi banca, oppure il file coda delle notifiche. Il file viene letto solo su questo dispositivo.</p>
+        <label class="drop" id="drop">
+          <input type="file" id="imp-file" accept=".csv,.txt,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
+          <span>Trascina qui il file o <u>sceglilo</u></span>
+        </label>
+      </div>
+      <div id="imp-step2" class="card" hidden>
+        <h2>Mappatura colonne</h2>
+        <p id="imp-profile" class="small muted"></p>
+        <div class="grid2">
+          <label>Importa nel conto <select id="m-acc"></select></label>
+          <label class="csv-only">Separatore <select id="m-delim">
+            <option value=";">; (punto e virgola)</option><option value=",">, (virgola)</option>
+            <option value="&#9;">Tab</option><option value="|">|</option></select></label>
+          <label>Riga intestazione <input type="number" id="m-header" min="1"></label>
+          <label>Data <select id="m-date" class="colsel"></select></label>
+          <label>Descrizione <select id="m-description" class="colsel"></select></label>
+          <label>Modalità importo <select id="m-mode">
+            <option value="single">Colonna unica con segno</option>
+            <option value="split">Colonne Dare / Avere separate</option></select></label>
+          <label data-mode="single">Importo <select id="m-amount" class="colsel"></select></label>
+          <label data-mode="split">Dare (uscite) <select id="m-debit" class="colsel"></select></label>
+          <label data-mode="split">Avere (entrate) <select id="m-credit" class="colsel"></select></label>
+          <label>Commissione (opz.) <select id="m-fee" class="colsel"></select></label>
+          <label>Stato (opz.) <select id="m-state" class="colsel"></select></label>
+          <label>Valuta (opz.) <select id="m-currency" class="colsel"></select></label>
+          <label>Categoria (opz.) <select id="m-category" class="colsel"></select></label>
+          <label>Conto (opz.) <select id="m-account" class="colsel"></select></label>
+        </div>
+        <label class="check"><input type="checkbox" id="m-invert"> Inverti segno (uscite positive nel file)</label>
+        <label class="check"><input type="checkbox" id="m-prov"> File di movimenti provvisori (coda da notifiche): saranno riconciliati col prossimo estratto</label>
+        <label>Nome profilo <input id="m-name" placeholder="es. Banca - lista movimenti"></label>
+        <div id="imp-preview"></div>
+        <div class="row">
+          <button class="primary" id="imp-confirm">Importa</button>
+          <button class="ghost" id="imp-cancel">Annulla</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- IMPOSTAZIONI -->
+    <section id="tab-set" class="tab" aria-labelledby="nav-set">
+      <div class="card">
+        <h2>Conti</h2>
+        <ul id="acc-list" class="plain"></ul>
+        <button class="ghost" id="acc-new">+ Nuovo conto</button>
+        <p class="small muted">Con ⚖ inserisci il saldo reale a una certa data (dall'app della banca): il saldo attuale viene calcolato dai movimenti.</p>
+      </div>
+      <div class="card">
+        <h2>Categorie</h2>
+        <h3>Spese</h3><div id="cat-grid-out" class="icon-grid"></div>
+        <h3>Entrate</h3><div id="cat-grid-in" class="icon-grid"></div>
+        <h3>Esclusi dai totali</h3><div id="cat-grid-transfer" class="icon-grid"></div>
+      </div>
+      <div class="card">
+        <h2>Sincronizza e backup</h2>
+        <p class="small muted">I dati restano su questo dispositivo. Per allinearli con un altro: esporta qui → trasferisci il file (es. LocalSend, cavo) → sull'altro dispositivo "Unisci". Il file è cifrato con la tua frase segreta.</p>
+        <div class="row wrap">
+          <button class="primary" id="bk-export">Esporta backup cifrato</button>
+          <label class="button ghost">Unisci da un altro dispositivo<input type="file" id="bk-merge" accept=".json,.finanze" hidden></label>
+          <label class="button ghost">Ripristina (sostituisce tutto)<input type="file" id="bk-import" accept=".json,.finanze" hidden></label>
+          <button class="ghost" id="bk-csv">Esporta movimenti CSV</button>
+        </div>
+        <p id="bk-status" class="small muted"></p>
+      </div>
+      <div class="card">
+        <h2>Registrazione automatica</h2>
+        <p class="small muted">Un'app di automazione sul telefono (MacroDroid su Android, Comandi rapidi su iPhone) può aprire questo indirizzo a ogni pagamento.</p>
+        <label>Conto per i movimenti automatici <select id="auto-acc"></select></label>
+        <label>Indirizzo da usare (sostituisci [testo] con il testo della notifica)
+          <input id="auto-url" readonly></label>
+        <button class="ghost" id="auto-test">Prova con una notifica di esempio</button>
+      </div>
+      <div class="card">
+        <h2>Regole di categorizzazione</h2>
+        <p class="small muted">Se la descrizione contiene la parola chiave, viene assegnata la categoria.</p>
+        <ul id="rule-list" class="plain"></ul>
+        <form id="rule-form" class="row">
+          <input id="rule-kw" placeholder="parola chiave, es. supermercato" required aria-label="Parola chiave">
+          <select id="rule-cat" aria-label="Categoria"></select>
+          <button class="primary">Aggiungi</button>
+        </form>
+        <button class="ghost" id="rule-apply">Applica regole ai movimenti "Altro"</button>
+      </div>
+      <div class="card">
+        <h2>Profili di import salvati</h2>
+        <ul id="prof-list" class="plain"></ul>
+      </div>
+      <div class="card">
+        <h2>Zona pericolosa</h2>
+        <button class="danger" id="bk-wipe">Cancella tutti i dati da questo dispositivo</button>
+      </div>
+    </section>
+  </main>
+
+  <button id="fab" class="fab" aria-label="Nuovo movimento"></button>
+
+  <nav class="tabbar" role="tablist">
+    <button role="tab" id="nav-home" data-tab="home" class="active" aria-selected="true"></button>
+    <button role="tab" id="nav-list" data-tab="list"></button>
+    <button role="tab" id="nav-imp" data-tab="imp"></button>
+    <button role="tab" id="nav-set" data-tab="set"></button>
+  </nav>
+
+  <!-- Dialog categoria / conto -->
+  <dialog id="ed-dialog">
+    <form method="dialog" class="form" id="ed-form">
+      <div class="ed-head"><span id="ed-preview"></span><h2 id="ed-title">Categoria</h2></div>
+      <label>Nome <input id="ed-name" required maxlength="40"></label>
+      <label id="ed-kind-wrap">Tipo <select id="ed-kind"><option value="out">Spesa</option><option value="in">Entrata</option><option value="transfer">Esclusa dai totali</option></select></label>
+      <h3>Icona</h3><div id="ed-icons" class="pick-icons"></div>
+      <h3>Colore</h3><div id="ed-colors" class="pick-colors"></div>
+      <div class="row">
+        <button value="ok" class="primary" id="ed-ok">Salva</button>
+        <button value="cancel" class="ghost" formnovalidate>Annulla</button>
+        <button type="button" class="danger" id="ed-del" data-close="delete">Elimina</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="pw-dialog">
+    <form method="dialog" class="form">
+      <h2 id="pw-title">Frase segreta</h2>
+      <p id="pw-text" class="small muted"></p>
+      <label>Frase segreta <input type="password" id="pw-1" autocomplete="new-password"></label>
+      <label id="pw-2-wrap">Ripeti <input type="password" id="pw-2" autocomplete="new-password"></label>
+      <p id="pw-err" class="small neg" hidden></p>
+      <div class="row">
+        <button value="ok" class="primary" id="pw-ok">OK</button>
+        <button value="cancel" class="ghost" formnovalidate>Annulla</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" hidden><span id="toast-msg"></span><button id="toast-btn" class="link" hidden></button></div>
+
+  <script src="icons.js"></script>
+  <script src="csv.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
