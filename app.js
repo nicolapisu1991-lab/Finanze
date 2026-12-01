@@ -137,7 +137,11 @@ function balanceOf(accId, at = today()) {
 }
 function findAccount(name) {
   const n = CSV.norm(name); if (!n) return null;
-  return S.accounts.find(a => CSV.norm(a.name) === n) || S.accounts.find(a => { const an = CSV.norm(a.name); return n.includes(an) || an.includes(n); }) || null;
+  const words = new Set(n.split(' ').filter(w => w.length >= 3 && !/^(card|carta|plus|visa|debit|credit|conto)$/.test(w)));
+  return S.accounts.find(a => CSV.norm(a.name) === n)
+    || S.accounts.find(a => { const an = CSV.norm(a.name); return n.includes(an) || an.includes(n); })
+    // basta una parola in comune: es. carta "XME Card Plus" → conto "Intesa XME"
+    || S.accounts.find(a => CSV.norm(a.name).split(' ').some(w => words.has(w))) || null;
 }
 const accOptions = (sel, withAll) => (withAll ? `<option value="">Tutti i conti</option>` : '')
   + S.accounts.map(a => `<option value="${a.id}"${a.id === sel ? ' selected' : ''}>${esc(a.name)}</option>`).join('');
@@ -526,11 +530,20 @@ function guessTargetAccount() {
 }
 function reparse(autodetect) {
   IMP.rows = IMP.xlsx || CSV.parse(IMP.text, $('#m-delim').value);
-  let h = autodetect ? CSV.detectHeaderRow(IMP.rows) : Math.max(0, (+$('#m-header').value || 1) - 1);
-  h = Math.min(h, Math.max(0, IMP.rows.length - 1));
-  $('#m-header').value = h + 1;
-  IMP.headers = IMP.rows[h] || [];
-  IMP.data = IMP.rows.slice(h + 1);
+  // file coda di Comandi rapidi senza intestazione: "2026-12-01;-€4,50;Bar;Revolut Visa"
+  const r0 = IMP.rows[0] || [];
+  if (autodetect) IMP.headless = r0.length === 4 && !!CSV.parseDate(r0[0]) && CSV.parseAmount(r0[1]) != null;
+  if (IMP.headless) {
+    $('#m-header').value = 0;
+    IMP.headers = ['data', 'importo', 'descrizione', 'conto'];
+    IMP.data = IMP.rows;
+  } else {
+    let h = autodetect ? CSV.detectHeaderRow(IMP.rows) : Math.max(0, (+$('#m-header').value || 1) - 1);
+    h = Math.min(h, Math.max(0, IMP.rows.length - 1));
+    $('#m-header').value = h + 1;
+    IMP.headers = IMP.rows[h] || [];
+    IMP.data = IMP.rows.slice(h + 1);
+  }
   const sig = CSV.signature(IMP.headers);
   IMP.profile = S.profiles.find(p => p.signature === sig && p.delimiter === impDelim()) || null;
   const opts = '<option value="-1">—</option>' + IMP.headers.map((x, i) => `<option value="${i}">${esc(x || `Colonna ${i + 1}`)}</option>`).join('');
@@ -854,7 +867,7 @@ function bind() {
   ['dragleave', 'drop'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove('over'); }));
   drop.addEventListener('drop', e => onFile(e.dataTransfer.files[0]));
   $('#m-delim').addEventListener('change', () => reparse(true));
-  $('#m-header').addEventListener('change', () => reparse(false));
+  $('#m-header').addEventListener('change', () => { IMP.headless = +$('#m-header').value === 0; reparse(false); });
   ['#m-mode', '#m-invert', '#m-prov', '#m-acc', ...CSV.FIELDS.map(f => `#m-${f}`)].forEach(s => $(s).addEventListener('change', updatePreview));
   $('#imp-preview').addEventListener('change', e => { const i = e.target.dataset.i; if (i != null) { IMP.preview[i].include = e.target.checked; updateImportButton(); } });
   $('#imp-confirm').addEventListener('click', confirmImport);
