@@ -229,7 +229,7 @@ function renderHome() {
   const r = periodRange(); $('#p-label').textContent = r.label;
   const tx = periodTx(r), sign = UI.mode === 'out' ? -1 : 1;
   const inc = tx.filter(t => t.amount > 0).reduce((s, t) => s + t.amount, 0);
-  const out = -tx.filter(t => t.amount < 0).reduce((s, t) => s + t.amount, 0);
+  const out = -tx.filter(t => t.amount < 0).reduce((s, t) => s + t.amount, 0) || 0; // evita "-0,00 €"
   $('#home-kpi').innerHTML = `<div><span>Entrate</span><b class="pos">${fmt(inc)}</b></div><div><span>Spese</span><b class="neg">${fmt(out)}</b></div>`
     + `<div><span>Risparmio</span><b class="${inc - out >= 0 ? 'pos' : 'neg'}">${fmt(inc - out)}</b></div>`;
   const by = new Map();
@@ -540,7 +540,8 @@ function reparse(autodetect) {
     CSV.FIELDS.forEach(f => ($(`#m-${f}`).value = map[f] ?? -1));
     $('#m-mode').value = map.amount > -1 || map.debit < 0 ? 'single' : 'split';
     $('#m-invert').checked = !!IMP.profile?.invert;
-    $('#m-prov').checked = !!IMP.profile?.provisional;
+    // il file coda creato da Comandi rapidi (data;importo;descrizione;conto) è sempre provvisorio
+    $('#m-prov').checked = IMP.profile ? !!IMP.profile.provisional : sig === 'data|importo|descrizione|conto';
     $('#m-name').value = IMP.profile?.name || IMP.fileName.replace(/\.[^.]+$/, '');
     $('#m-acc').innerHTML = accOptions(IMP.profile?.accountId || guessTargetAccount() || curAcc() || S.accounts[0]?.id);
   }
