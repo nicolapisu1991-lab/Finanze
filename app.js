@@ -506,8 +506,23 @@ async function editAccount(id) {
 
 /* ---------- Import CSV / Excel ---------- */
 const IMP = { text: '', xlsx: null, rows: [], headers: [], data: [], preview: [], profile: null, fileName: '', skipped: [] };
+/** Uno o più file: se sono export di "Budget e finanze" li unisce, altrimenti importa il primo. */
+async function onFiles(list) {
+  const files = [...(list || [])]; if (!files.length) return;
+  const sheets = [];
+  for (const f of files) {
+    const buf = await f.arrayBuffer(), h = new Uint8Array(buf.slice(0, 2));
+    if (h[0] !== 0x50 || h[1] !== 0x4b) { sheets.length = 0; break; }
+    try { const s = await CSV.readXlsxAll(buf); if (!isBudgetAppExport(s)) { sheets.length = 0; break; } sheets.push(...s); }
+    catch { sheets.length = 0; break; }
+  }
+  if (sheets.length) return prepareBudgetApp(sheets, files.length);
+  if (files.length > 1) toast('Importo solo il primo file: per gli estratti conto scegline uno alla volta', null, 5000);
+  return onFile(files[0]);
+}
 async function onFile(file) {
   if (!file) return;
+  IMP.ba = null; $('#imp-ba').hidden = true; $('#imp-generic').hidden = false;
   IMP.fileName = file.name;
   const buf = await file.arrayBuffer();
   const head = new Uint8Array(buf.slice(0, 4));
@@ -620,7 +635,124 @@ async function confirmImport() {
   cancelImport();
   if (txs.length) { $('#list-month').value = txs.map(t => t.date).sort().pop().slice(0, 7); showTab('list'); }
 }
-function cancelImport() { $('#imp-step2').hidden = true; $('#imp-file').value = ''; IMP.preview = []; }
+function cancelImport() { $('#imp-step2').hidden = true; $('#imp-file').value = ''; IMP.preview = []; IMP.ba = null; }
+
+/* ---------- Import dalle esportazioni Excel dell'app "Budget e finanze" (fogli Spese / Entrate / Bonifici) ---------- */
+const BA_STYLE = { uscite: ['coffee', '#fb8c00'], gasolio: ['fuel', '#546e7a'], carburante: ['fuel', '#546e7a'], regali: ['gift', '#d81b60'], regalo: ['gift', '#d81b60'],
+  mutuo: ['bank', '#5e35b1'], affitto: ['home', '#6d4c41'], internet: ['wifi', '#039be5'], telefono: ['phone', '#039be5'], vestiario: ['shirt', '#d81b60'],
+  concerti: ['music', '#8e24aa'], gioia: ['star', '#c0a000'], prestito: ['coins', '#00897b'], animali: ['paw', '#6d4c41'], sport: ['dumbbell', '#1e88e5'],
+  istruzione: ['school', '#3949ab'], welfare: ['gift', '#00897b'] };
+function isBudgetAppExport(sheets) {
+  return sheets.some(s => ['spese', 'entrate'].includes(CSV.norm(s.name)) && s.rows.some(r => CSV.norm(r[0]) === 'data e ora'));
+}
+function parseBudgetApp(sheets) {
+  const out = [];
+  for (const sh of sheets) {
+    const n = CSV.norm(sh.name), hi = sh.rows.findIndex(r => CSV.norm(r[0]) === 'data e ora');
+    if (hi < 0) continue;
+    for (const r of sh.rows.slice(hi + 1)) {
+      const date = CSV.parseDate(r[0]); if (!date) continue;
+      if (n === 'bonifici') {
+        const a = Math.abs(CSV.parseAmount(r[3]) || CSV.parseAmount(r[5]) || 0);
+        if (a && r[1] && r[2]) out.push({ kind: 'transfer', date, amount: a, acc: r[1], acc2: r[2], desc: (r[7] || '').trim() });
+      } else if (n === 'spese' || n === 'entrate') {
+        const a = Math.abs(CSV.parseAmount(r[3]) || CSV.parseAmount(r[5]) || 0);
+        if (a) out.push({ kind: n === 'spese' ? 'out' : 'in', date, amount: a, cat: (r[1] || 'Altro').trim(), acc: (r[2] || '').trim(), desc: (r[10] || '').trim() });
+      }
+    }
+  }
+  return out.sort((a, b) => a.date.localeCompare(b.date));
+}
+function prepareBudgetApp(sheets, nFiles) {
+  const items = parseBudgetApp(sheets);
+  const catMap = {}, accMap = {};
+  for (const it of items) {
+    if (it.kind !== 'transfer') {
+      const k = `${it.kind}|${it.cat}`;
+      if (!(k in catMap)) {
+        const same = S.categories.find(c => c.kind === it.kind && CSV.norm(c.name) === CSV.norm(it.cat));
+        const altro = it.kind === 'in' && CSV.norm(it.cat) === 'altro' ? S.categories.find(c => c.name === 'Altre entrate') : null;
+        catMap[k] = (same || altro)?.id || 'new';
+      }
+    }
+    for (const a of [it.acc, it.acc2]) if (a && !(a in accMap)) accMap[a] = findAccount(a)?.id || 'new';
+  }
+  IMP.ba = { items, catMap, accMap, nFiles };
+  $('#imp-generic').hidden = true; $('#imp-ba').hidden = false; $('#imp-step2').hidden = false;
+  renderBudgetApp();
+  $('#imp-step2').scrollIntoView({ behavior: 'smooth' });
+}
+const baKey = it => CSV.dedupKey({ date: it.date, amount: it.kind === 'in' ? it.amount : -it.amount, description: it.desc || it.cat || 'trasferimento' });
+function baDuplicates() {
+  const { items, accMap } = IMP.ba;
+  const have = new Map();
+  S.transactions.forEach(t => (t.keys || []).forEach(k => have.set(`${t.accountId}#${k}`, (have.get(`${t.accountId}#${k}`) || 0) + 1)));
+  const seen = new Map();
+  return items.map(it => {
+    const acc = accMap[it.acc]; if (!acc || acc === 'new') return false;
+    const k = `${acc}#${baKey(it)}`, n = (seen.get(k) || 0) + 1; seen.set(k, n);
+    return n <= (have.get(k) || 0);
+  });
+}
+function renderBudgetApp() {
+  const { items, catMap, accMap, nFiles } = IMP.ba;
+  const dup = baDuplicates(), nDup = dup.filter(Boolean).length;
+  const count = k => items.filter(i => i.kind === k).length;
+  const dates = items.map(i => i.date);
+  const catRows = Object.keys(catMap).sort().map(k => {
+    const [kind, name] = k.split('|'), n = items.filter(i => i.kind === kind && i.cat === name).length;
+    const opts = `<option value="new"${catMap[k] === 'new' ? ' selected' : ''}>➕ Crea "${esc(name)}"</option>`
+      + S.categories.filter(c => c.kind === kind).map(c => `<option value="${c.id}"${catMap[k] === c.id ? ' selected' : ''}>${esc(c.name)}</option>`).join('');
+    const st = BA_STYLE[CSV.norm(name)] || ['tag', '#757575'];
+    const c = catMap[k] !== 'new' ? catById(catMap[k]) : { icon: st[0], color: st[1] };
+    return `<li>${catIco(c, 30)}<span class="grow">${esc(name)} <span class="small muted">· ${kind === 'out' ? 'spesa' : 'entrata'} · ${n}</span></span>
+      <select data-bacat="${esc(k)}" aria-label="Categoria per ${esc(name)}">${opts}</select></li>`;
+  }).join('');
+  const accRows = Object.keys(accMap).sort().map(a => {
+    const opts = `<option value="new"${accMap[a] === 'new' ? ' selected' : ''}>➕ Crea "${esc(a)}"</option>`
+      + S.accounts.map(x => `<option value="${x.id}"${accMap[a] === x.id ? ' selected' : ''}>${esc(x.name)}</option>`).join('');
+    return `<li>${accIco(accMap[a] !== 'new' ? accById(accMap[a]) : null, 30)}<span class="grow">${esc(a)}</span><select data-baacc="${esc(a)}" aria-label="Conto per ${esc(a)}">${opts}</select></li>`;
+  }).join('');
+  $('#imp-ba').innerHTML = `<h2>Import da "Budget e finanze"</h2>
+    <p class="small">${nFiles} file · <b>${count('out')}</b> spese · <b>${count('in')}</b> entrate · <b>${count('transfer')}</b> trasferimenti
+      · dal ${itDate(dates[0] || today())} al ${itDate(dates[dates.length - 1] || today())}${nDup ? ` · <span class="badge dup">${nDup} già importati, verranno saltati</span>` : ''}</p>
+    <h3>Conti</h3><ul class="plain">${accRows}</ul>
+    <h3>Categorie</h3><p class="small muted">Di default tengo le tue categorie: quelle che non esistono vengono create. Puoi anche farle confluire in una categoria esistente.</p>
+    <ul class="plain">${catRows}</ul>`;
+  $('#imp-confirm').textContent = `Importa ${items.length - nDup} movimenti`;
+}
+async function confirmBudgetApp() {
+  const ba = IMP.ba; if (!ba) return;
+  // crea conti e categorie mancanti
+  for (const [name, v] of Object.entries(ba.accMap)) if (v === 'new') {
+    const st = BA_STYLE[CSV.norm(name).split(' ')[0]] || [/contant/i.test(name) ? 'cash' : 'wallet', COLORS[(S.accounts.length * 5) % COLORS.length]];
+    const a = { id: uid(), name, icon: st[0], color: st[1], order: S.accounts.length, balanceRef: null };
+    S.accounts.push(a); await save('accounts', a); ba.accMap[name] = a.id;
+  }
+  for (const [k, v] of Object.entries(ba.catMap)) if (v === 'new') {
+    const [kind, name] = k.split('|');
+    const st = BA_STYLE[CSV.norm(name)] || ['tag', COLORS[(S.categories.length * 3) % COLORS.length]];
+    const c = { id: uid(), name, icon: st[0], color: st[1], kind, order: S.categories.length };
+    S.categories.push(c); await save('categories', c); ba.catMap[k] = c.id;
+  }
+  const dup = baDuplicates(), importId = uid(), now = Date.now(), txs = [];
+  ba.items.forEach((it, i) => {
+    if (dup[i]) return;
+    const key = baKey(it), base = { date: it.date, note: '', source: 'manual', importId, createdAt: now + i };
+    if (it.kind === 'transfer') {
+      const tid = uid(), desc = it.desc || `Trasferimento ${it.acc} → ${it.acc2}`;
+      txs.push({ ...base, id: uid(), accountId: ba.accMap[it.acc], amount: -it.amount, description: desc, categoryId: transferCat()?.id, transferId: tid, keys: [key] });
+      txs.push({ ...base, id: uid(), accountId: ba.accMap[it.acc2], amount: it.amount, description: desc, categoryId: transferCat()?.id, transferId: tid, keys: [] });
+    } else {
+      txs.push({ ...base, id: uid(), accountId: ba.accMap[it.acc] || S.accounts[0].id, amount: it.kind === 'in' ? it.amount : -it.amount,
+        description: it.desc || it.cat, categoryId: ba.catMap[`${it.kind}|${it.cat}`], keys: [key] });
+    }
+  });
+  S.transactions.push(...txs); await save('transactions', txs);
+  toast(`Importati ${txs.length} movimenti dallo storico`, null, 5000);
+  cancelImport(); renderAccFilter();
+  UI.period = 'year'; UI.anchor = ba.items.length ? ba.items[ba.items.length - 1].date : today(); showTab('home');
+}
 
 /* ---------- Aggiunta rapida da URL (automazione notifiche) ---------- */
 // #/nuovo?auto=1&conto=<nome conto>&testo=<testo notifica>   oppure   &importo=-12,50&descrizione=Bar
@@ -861,16 +993,22 @@ function bind() {
     $('#f-id').value = ''; await deleteTx(id); showTab('list');
   });
   // import
-  $('#imp-file').addEventListener('change', e => onFile(e.target.files[0]));
+  $('#imp-file').addEventListener('change', e => onFiles(e.target.files));
+  $('#imp-ba').addEventListener('change', e => {
+    const s = e.target; if (!IMP.ba) return;
+    if (s.dataset.bacat) IMP.ba.catMap[s.dataset.bacat] = s.value;
+    if (s.dataset.baacc) IMP.ba.accMap[s.dataset.baacc] = s.value;
+    renderBudgetApp();
+  });
   const drop = $('#drop');
   ['dragenter', 'dragover'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('over'); }));
   ['dragleave', 'drop'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove('over'); }));
-  drop.addEventListener('drop', e => onFile(e.dataTransfer.files[0]));
+  drop.addEventListener('drop', e => onFiles(e.dataTransfer.files));
   $('#m-delim').addEventListener('change', () => reparse(true));
   $('#m-header').addEventListener('change', () => { IMP.headless = +$('#m-header').value === 0; reparse(false); });
   ['#m-mode', '#m-invert', '#m-prov', '#m-acc', ...CSV.FIELDS.map(f => `#m-${f}`)].forEach(s => $(s).addEventListener('change', updatePreview));
   $('#imp-preview').addEventListener('change', e => { const i = e.target.dataset.i; if (i != null) { IMP.preview[i].include = e.target.checked; updateImportButton(); } });
-  $('#imp-confirm').addEventListener('click', confirmImport);
+  $('#imp-confirm').addEventListener('click', () => (IMP.ba ? confirmBudgetApp() : confirmImport()));
   $('#imp-cancel').addEventListener('click', cancelImport);
   // impostazioni
   $('#tab-set').addEventListener('click', settingsClick);

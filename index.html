@@ -112,13 +112,15 @@
     <section id="tab-imp" class="tab" aria-labelledby="nav-imp">
       <div class="card">
         <h2>Importa estratto conto</h2>
-        <p class="muted small">CSV o Excel (.xlsx) di qualsiasi banca, oppure il file coda delle notifiche. Il file viene letto solo su questo dispositivo.</p>
+        <p class="muted small">CSV o Excel (.xlsx) di qualsiasi banca, il file coda dei pagamenti Apple Pay, oppure le esportazioni Excel dell'app "Budget e finanze" (puoi selezionarne più di una insieme). I file vengono letti solo su questo dispositivo.</p>
         <label class="drop" id="drop">
-          <input type="file" id="imp-file" accept=".csv,.txt,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
+          <input type="file" id="imp-file" multiple accept=".csv,.txt,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
           <span>Trascina qui il file o <u>sceglilo</u></span>
         </label>
       </div>
       <div id="imp-step2" class="card" hidden>
+        <div id="imp-ba" hidden></div>
+        <div id="imp-generic">
         <h2>Mappatura colonne</h2>
         <p id="imp-profile" class="small muted"></p>
         <div class="grid2">
@@ -145,6 +147,7 @@
         <label class="check"><input type="checkbox" id="m-prov"> File di movimenti provvisori (coda da notifiche): saranno riconciliati col prossimo estratto</label>
         <label>Nome profilo <input id="m-name" placeholder="es. Banca - lista movimenti"></label>
         <div id="imp-preview"></div>
+        </div>
         <div class="row">
           <button class="primary" id="imp-confirm">Importa</button>
           <button class="ghost" id="imp-cancel">Annulla</button>

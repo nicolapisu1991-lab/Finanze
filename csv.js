@@ -73,24 +73,38 @@ const CSV = (() => {
     };
   }
 
-  async function readXlsx(buffer) {
+  /** Legge tutti i fogli: [{name, rows}]. */
+  async function readXlsxAll(buffer) {
     const get = await unzip(buffer);
     const xml = s => new DOMParser().parseFromString(s, 'application/xml');
     const tags = (node, t) => [...node.getElementsByTagNameNS('*', t)];
     const ss = await get('xl/sharedStrings.xml');
     const shared = ss ? tags(xml(ss), 'si').map(si => tags(si, 't').map(t => t.textContent).join('')) : [];
-    let sheetPath = 'xl/worksheets/sheet1.xml';
+    let list = [{ name: 'Foglio1', path: 'xl/worksheets/sheet1.xml' }];
     const wb = await get('xl/workbook.xml'), rels = await get('xl/_rels/workbook.xml.rels');
     if (wb && rels) {
-      const first = tags(xml(wb), 'sheet')[0];
-      const rid = first && (first.getAttribute('r:id') || first.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id'));
-      const rel = tags(xml(rels), 'Relationship').find(r => r.getAttribute('Id') === rid);
-      if (rel) { const t = rel.getAttribute('Target'); sheetPath = t.startsWith('/') ? t.slice(1) : 'xl/' + t.replace(/^\.\//, ''); }
+      const relEls = tags(xml(rels), 'Relationship');
+      const found = tags(xml(wb), 'sheet').map(s => {
+        const rid = s.getAttribute('r:id') || s.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id');
+        const rel = relEls.find(r => r.getAttribute('Id') === rid); if (!rel) return null;
+        const t = rel.getAttribute('Target');
+        return { name: s.getAttribute('name') || '', path: t.startsWith('/') ? t.slice(1) : 'xl/' + t.replace(/^\.\//, '') };
+      }).filter(Boolean);
+      if (found.length) list = found;
     }
-    const sheet = await get(sheetPath);
-    if (!sheet) throw new Error('Foglio non trovato nel file Excel');
+    const out = [];
+    for (const s of list) {
+      const sheet = await get(s.path);
+      if (sheet) out.push({ name: s.name, rows: sheetRows(xml(sheet), shared, tags) });
+    }
+    if (!out.length) throw new Error('Foglio non trovato nel file Excel');
+    return out;
+  }
+  async function readXlsx(buffer) { return (await readXlsxAll(buffer))[0].rows; }
+
+  function sheetRows(doc, shared, tags) {
     const colIdx = ref => { let n = 0; for (const ch of ref.replace(/\d+/g, '')) n = n * 26 + ch.charCodeAt(0) - 64; return n - 1; };
-    const rows = tags(xml(sheet), 'row').map(row => {
+    const rows = tags(doc, 'row').map(row => {
       const out = [];
       tags(row, 'c').forEach((c, i) => {
         const t = c.getAttribute('t'), r = c.getAttribute('r');
@@ -101,8 +115,9 @@ const CSV = (() => {
         else if (vEl) {
           val = vEl.textContent;
           if (t !== 'str' && t !== 'b' && t !== 'e' && /^-?\d+(\.\d+)?(e-?\d+)?$/i.test(val)) {
-            const num = Math.round(parseFloat(val) * 100) / 100;
-            val = Number.isInteger(num) ? String(num) : num.toFixed(2);
+            // arrotonda solo il "rumore" dei float (12.300000001); lascia intatte le frazioni vere (date con ora)
+            const f = parseFloat(val), num = Math.round(f * 100) / 100;
+            if (Math.abs(f - num) < 1e-6) val = Number.isInteger(num) ? String(num) : num.toFixed(2);
           }
         }
         out[r ? colIdx(r) : i] = String(val).trim();
@@ -292,7 +307,7 @@ const CSV = (() => {
 
   const signature = headers => headers.map(norm).join('|');
 
-  return { decode, detectDelimiter, parse, readXlsx, detectHeaderRow, parseAmount, parseDate, guessMapping,
+  return { decode, detectDelimiter, parse, readXlsx, readXlsxAll,detectHeaderRow, parseAmount, parseDate, guessMapping,
     toTransactions, markDuplicates, dedupKey, keysOf, parseNotification, signature, norm, FIELDS };
 })();
 
